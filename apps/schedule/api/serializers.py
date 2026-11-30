@@ -82,3 +82,18 @@ class TutorScheduleUpdateSerializer(serializers.Serializer):
             "date_of": self.fields["date_of"].to_representation(instance.date_of),
             "status": instance.class_id.status,
         }
+
+
+class TutorClassBookingSerializer(serializers.Serializer):
+    student = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(user_type="regular")
+    )
+    date_of = serializers.DateTimeField()
+    duration = serializers.DurationField()
+
+    def validate_duration(self, value):
+        if value.total_seconds() <= 0:
+            raise serializers.ValidationError(
+                "Duration must be greater than zero."
+            )
+        return value

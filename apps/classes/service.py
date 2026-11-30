@@ -13,7 +13,7 @@ from apps.accounts.service import WalletTransactionService
 class ClassesService:
     @staticmethod
     @transaction.atomic
-    def create_class(class_data, user):
+    def create_class(class_data, user, consume_credit=True):
         """Create a class for the given user."""
         if user.user_type != "regular":
             raise PermissionDenied("Only students can book classes.")
@@ -51,14 +51,23 @@ class ClassesService:
             duration=class_data["duration"],
             status=class_data.get("status", "scheduled"),
         )
-        try:
-            WalletTransactionService.consume_class_credit(
-                str(user.pk),
-                str(class_instance.pk),
-                max(1, math.ceil(class_data["duration"].total_seconds() / 3600)),
-            )
-        except (InsufficientClassBalanceError, WalletDoesNotExistError) as exc:
-            raise ValidationError(str(exc)) from exc
+        if consume_credit:
+            try:
+                WalletTransactionService.consume_class_credit(
+                    str(user.pk),
+                    str(class_instance.pk),
+                    max(
+                        1,
+                        math.ceil(
+                            class_data["duration"].total_seconds() / 3600
+                        ),
+                    ),
+                )
+            except (
+                InsufficientClassBalanceError,
+                WalletDoesNotExistError,
+            ) as exc:
+                raise ValidationError(str(exc)) from exc
         return class_instance
 
     @staticmethod

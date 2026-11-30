@@ -54,7 +54,7 @@ class ScheduleService:
 
     @staticmethod
     @transaction.atomic
-    def create_schedule(class_data, user):
+    def create_schedule(class_data, user, consume_credit=True):
         """Create the class and its schedule for the given user."""
         from apps.classes.service import ClassesService
 
@@ -82,6 +82,7 @@ class ScheduleService:
                 "notebook": class_data.get("notebook"),
             },
             user,
+            consume_credit=consume_credit,
         )
 
         return Schedule.objects.create(
@@ -93,6 +94,42 @@ class ScheduleService:
             date_of=class_data["date_of"],
             duration=class_data["duration"],
         )
+
+    @staticmethod
+    @transaction.atomic
+    def create_tutor_booking(tutor, booking_data):
+        if tutor.user_type != "tutor":
+            raise PermissionDenied("Only tutors can book classes for students.")
+
+        student = booking_data["student"]
+        if student.tutor_id != tutor.pk:
+            raise ValidationError(
+                "You can only book classes for your own students."
+            )
+
+        date_of = booking_data["date_of"]
+        date_validation = Schedule.date_validation(date_of)
+        if date_validation["status"] == 400:
+            raise ValidationError(date_validation["message"])
+
+        duration = booking_data["duration"]
+        availability = Schedule.objects.create(
+            account_id=tutor,
+            schedule_name=f"Available for {student.name}",
+            activity_type="available",
+            date_of=date_of,
+            duration=duration,
+        )
+        booked_schedule = ScheduleService.create_schedule(
+            {
+                "date_of": date_of,
+                "duration": duration,
+                "tutor": tutor,
+            },
+            student,
+            consume_credit=False,
+        )
+        return booked_schedule, availability
 
     @staticmethod
     @transaction.atomic

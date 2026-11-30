@@ -7,6 +7,7 @@ from .serializers import (
     BookedSessionSerializer,
     CalendarAvailabilitySerializer,
     ScheduleSerializer,
+    TutorClassBookingSerializer,
     TutorScheduleUpdateSerializer,
 )
 from apps.schedule.service import ScheduleService
@@ -25,6 +26,26 @@ class TutorCalendarView(APIView):
                 ).data,
                 "booked": BookedSessionSerializer(booked_classes, many=True).data,
             }
+        )
+
+
+class TutorClassBookingView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = TutorClassBookingSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        booked_schedule, availability = ScheduleService.create_tutor_booking(
+            request.user,
+            serializer.validated_data,
+        )
+        return Response(
+            {
+                "class": BookedSessionSerializer(booked_schedule.class_id).data,
+                "schedule_id": str(booked_schedule.schedule_id),
+                "availability_id": str(availability.schedule_id),
+            },
+            status=201,
         )
 
 

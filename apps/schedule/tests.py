@@ -10,9 +10,10 @@ from django.utils import timezone as django_timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
+from apps.accounts.models import Wallet
 from apps.schedule.admin import ScheduleAdmin
 from apps.schedule.api.views import TutorCalendarView
-from apps.classes.models import Classes
+from apps.classes.models import Classes, Notebook
 from apps.schedule.models import Schedule
 from apps.schedule.service import ScheduleService
 
@@ -274,6 +275,96 @@ class TutorCalendarViewTests(SimpleTestCase):
                 ],
             },
         )
+
+
+class TutorClassBookingApiTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.tutor = user_model.objects.create_user(
+            email="tutor-booking-api@example.com",
+            password="test-password",
+            name="Tutor",
+            user_type="tutor",
+        )
+        self.student = user_model.objects.create_user(
+            email="student-booking-api@example.com",
+            password="test-password",
+            name="Student",
+            user_type="regular",
+            tutor=self.tutor,
+        )
+        self.wallet = Wallet.objects.create(user=self.student, balance=1)
+        Notebook.objects.create(student=self.student, tutor=self.tutor)
+        self.client = APIClient()
+        self.client.force_authenticate(self.tutor)
+        self.date_of = django_timezone.now() + timedelta(days=2)
+        self.url = "/api/schedule/tutor/book/"
+        self.payload = {
+            "student": str(self.student.pk),
+            "date_of": self.date_of.isoformat(),
+            "duration": "01:00:00",
+        }
+
+    def test_tutor_booking_creates_class_and_availability(self):
+        response = self.client.post(self.url, self.payload, format="json")
+
+        self.assertEqual(response.status_code, 201)
+        class_instance = Classes.objects.get()
+        self.assertEqual(class_instance.student, self.student)
+        self.assertEqual(class_instance.tutor, self.tutor)
+        self.assertEqual(
+            response.data["class"]["class_id"],
+            str(class_instance.pk),
+        )
+        self.assertTrue(
+            Schedule.objects.filter(
+                schedule_id=response.data["availability_id"],
+                account_id=self.tutor,
+                activity_type="available",
+                date_of=self.date_of,
+                duration=timedelta(hours=1),
+            ).exists()
+        )
+        self.assertEqual(
+            Schedule.objects.get(class_id=class_instance).account_id,
+            self.student,
+        )
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, 1)
+
+    def test_tutor_cannot_book_for_another_tutors_student(self):
+        other_tutor = get_user_model().objects.create_user(
+            email="other-tutor-booking-api@example.com",
+            password="test-password",
+            name="Other tutor",
+            user_type="tutor",
+        )
+        other_student = get_user_model().objects.create_user(
+            email="other-student-booking-api@example.com",
+            password="test-password",
+            name="Other student",
+            user_type="regular",
+            tutor=other_tutor,
+        )
+        payload = {**self.payload, "student": str(other_student.pk)}
+
+        response = self.client.post(self.url, payload, format="json")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Classes.objects.exists())
+        self.assertFalse(Schedule.objects.exists())
+
+    def test_tutor_booking_does_not_require_or_consume_student_credits(self):
+        self.wallet.balance = 0
+        self.wallet.save(update_fields=["balance"])
+
+        response = self.client.post(self.url, self.payload, format="json")
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Classes.objects.count(), 1)
+        self.assertEqual(Schedule.objects.count(), 2)
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, 0)
 
 
 class TutorBookedClassUpdateApiTests(TestCase):
